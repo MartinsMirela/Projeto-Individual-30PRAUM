@@ -1,19 +1,31 @@
+
 var dashboardModel = require("../models/dashboardModel");
 
-// as 8 perguntas do quiz: 5 de personalidade (p1 a p5) e 3 de dados do público
-var COLUNAS_QUIZ = ["p1", "p2", "p3", "p4", "p5", "plataforma", "canal", "faixa_etaria"];
+// As perguntas do quiz: 5 de personalidade e 3 dados do público
+var COLUNAS_QUIZ = [
+  "p1",
+  "p2",
+  "p3",
+  "p4",
+  "p5",
+  "plataforma",
+  "canal",
+  "faixa_etaria"
+];
 
-// transforma [{nome: "Teto", total: 5}] em { "Teto": 5 }
+// Transforma [{ nome: "Teto", total: 5 }] em { "Teto": 5 }
 function virarObjeto(linhas) {
   var obj = {};
+
   for (var i = 0; i < linhas.length; i++) {
     obj[linhas[i].nome] = linhas[i].total;
   }
+
   return obj;
 }
 
+// Resumo geral da dashboard
 function resumo(req, res) {
-  // roda as 5 consultas juntas e espera todas terminarem
   Promise.all([
     dashboardModel.contarArtistas(),
     dashboardModel.contar("plataforma"),
@@ -32,15 +44,18 @@ function resumo(req, res) {
     })
     .catch(function (erro) {
       console.log(erro);
-      res.status(500).json(erro.sqlMessage);
+
+      res.status(500).json({
+        mensagem: "Erro ao carregar o resumo da dashboard"
+      });
     });
 }
 
-// resultado de uma pessoa comparado com o público
+// Resultado individual comparado com o público
 function individual(req, res) {
   var usuarioId = parseInt(req.params.usuarioId);
 
-  if (isNaN(usuarioId)) {
+  if (isNaN(usuarioId) || usuarioId <= 0) {
     res.status(400).send("Id inválido");
     return;
   }
@@ -60,7 +75,7 @@ function individual(req, res) {
 
       var eu = minhas[0];
 
-      // afinidade: pontos de cada artista ÷ total de pontos × 100
+      // Pontuação de cada artista
       var pontos = {
         "Matuê": eu.pontos_matue,
         "Teto": eu.pontos_teto,
@@ -68,64 +83,111 @@ function individual(req, res) {
         "Wiu": eu.pontos_wiu
       };
 
+      // Soma os pontos de todos os artistas
       var somaPontos = 0;
-      for (const nome in pontos) {
-        somaPontos += pontos[nome];
+
+      for (var nome in pontos) {
+        somaPontos += Number(pontos[nome]) || 0;
       }
 
+      // Calcula a porcentagem de afinidade com cada artista
       var afinidade = {};
-      for (const nome in pontos) {
-        afinidade[nome] = somaPontos > 0 ? Math.round(pontos[nome] / somaPontos * 100) : 0;
+
+      for (var nome in pontos) {
+        afinidade[nome] = somaPontos > 0
+          ? Math.round((pontos[nome] / somaPontos) * 100)
+          : 0;
       }
 
-      // % do público que respondeu igual a essa pessoa
+      // Calcula a porcentagem do público que respondeu igual
       function pctIgual(coluna) {
+        if (todas.length == 0 || eu[coluna] == null) {
+          return 0;
+        }
+
         var iguais = todas.filter(function (t) {
           return t[coluna] === eu[coluna];
         }).length;
-        return Math.round(iguais / todas.length * 100);
+
+        return Math.round((iguais / todas.length) * 100);
       }
 
-      // em quantas das 8 perguntas a resposta dela é a mais comum do público
-      // (respostas vazias, como as de quem fez o quiz antes de uma pergunta existir, não contam)
+      // Conta em quantas perguntas a resposta da pessoa
+      // está entre as respostas mais comuns do público
       var coincidencias = 0;
+
       COLUNAS_QUIZ.forEach(function (coluna) {
+        // Se a resposta não existe, não conta
         if (eu[coluna] == null) {
           return;
         }
 
         var contagem = {};
+
         todas.forEach(function (t) {
           if (t[coluna] != null) {
-            contagem[t[coluna]] = (contagem[t[coluna]] || 0) + 1;
+            contagem[t[coluna]] =
+              (contagem[t[coluna]] || 0) + 1;
           }
         });
 
-        var maior = Math.max.apply(null, Object.values(contagem));
+        var valores = Object.values(contagem);
+
+        // Se não houver respostas para essa pergunta
+        if (valores.length == 0) {
+          return;
+        }
+
+        var maior = Math.max.apply(null, valores);
+
+        // Considera coincidência se a resposta da pessoa
+        // estiver entre as respostas mais comuns
         if (contagem[eu[coluna]] === maior) {
           coincidencias++;
         }
       });
 
-      // quantas pessoas tiveram o mesmo resultado (contando ela)
+      // Conta quantas pessoas tiveram o mesmo artista
+      // como resultado do quiz
       var mesmoPerfil = todas.filter(function (t) {
         return t.artista_resultado === eu.artista_resultado;
       }).length;
 
+      // Envia os dados para o frontend
       res.json({
         artista: eu.artista_resultado,
+
         afinidade: afinidade,
-        respostas: { importa: eu.p3, momento: eu.p5, plataforma: eu.plataforma },
-        publicoIgual: { importa: pctIgual("p3"), momento: pctIgual("p5"), plataforma: pctIgual("plataforma") },
+
+        respostas: {
+          importa: eu.p3,
+          momento: eu.p5,
+          plataforma: eu.plataforma
+        },
+
+        publicoIgual: {
+          importa: pctIgual("p3"),
+          momento: pctIgual("p5"),
+          plataforma: pctIgual("plataforma")
+        },
+
         mesmoPerfil: mesmoPerfil,
+
         coincidencias: coincidencias,
+
         totalPerguntas: COLUNAS_QUIZ.length
       });
     })
     .catch(function (erro) {
       console.log(erro);
-      res.status(500).json(erro.sqlMessage);
+
+      res.status(500).json({
+        mensagem: "Erro ao carregar o resultado individual"
+      });
     });
 }
 
-module.exports = { resumo, individual };
+module.exports = {
+  resumo: resumo,
+  individual: individual
+};
